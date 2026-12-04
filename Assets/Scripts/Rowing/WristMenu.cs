@@ -35,8 +35,11 @@ namespace RowVR.Rowing
         [SerializeField] float inward = 0.1f;
 
         /// <summary>
-        /// Headless previews have no hands: when set, the menu shows in front of the head so its
-        /// layout can be rendered (make preview).
+        /// Headless previews have no hands: when set, the rower is taken to hold the left palm up,
+        /// in front of the head, whenever their hands are off the handle, so the layout can be
+        /// rendered (make preview WRIST=1).
+        /// The gate still decides, so as in use the menu opens only while resting and closes
+        /// when rowing starts; render it from a rest (PREVIEW_SECONDS=48 on the steady take).
         /// </summary>
         public static bool PreviewInFrontOfHead;
 
@@ -64,6 +67,8 @@ namespace RowVR.Rowing
         Transform _menu;
         Material _textMaterial, _buttonMaterial, _selectedMaterial;
         TextMesh _resistanceValue;
+        TextMesh _numbers;
+        MetricsPanel _panel;
         readonly List<Button> _buttons = new List<Button>();
         readonly WristMenuGate _gate = new WristMenuGate();
         AudioSource _tick;
@@ -73,6 +78,7 @@ namespace RowVR.Rowing
             _rig = GetComponent<RowingRig>();
             _motion = GetComponent<BoatMotion>();
             _passthrough = GetComponent<PassthroughFade>();
+            _panel = GetComponent<MetricsPanel>();
             _scenery = FindFirstObjectByType<SceneryLayers>();
             if (font == null || textShader == null)
             {
@@ -126,8 +132,10 @@ namespace RowVR.Rowing
                 // camera, so the render shows it where a rower would hold it.
                 var sample = _rig.LastSample;
                 eyes = sample.HeadPosition.ToVector3();
-                tracked = true;
-                facing = 1f;
+                // The palm is up only while the hands are off the handle: once a stroke is being
+                // tracked they are on it, palms down, as in use.
+                tracked = _rig.IsTracking;
+                facing = tracked && _rig.State.Phase == StrokePhase.Unknown ? 1f : 0f;
                 centre = eyes + Level(sample.HeadForward.ToVector3()) * 0.38f + Vector3.down * 0.28f;
             }
             else
@@ -141,7 +149,7 @@ namespace RowVR.Rowing
             }
 
             _gate.Update(Time.timeAsDouble, tracked, facing, _rig.IsTracking ? _rig.State : default);
-            var appear = PreviewInFrontOfHead ? 1f : _gate.Appear;
+            var appear = _gate.Appear;
             var visible = appear > 0.01f;
             if (_menu.gameObject.activeSelf != visible) _menu.gameObject.SetActive(visible);
             if (!visible)
@@ -205,6 +213,10 @@ namespace RowVR.Rowing
             }
             var r = "res " + _motion.Resistance;
             if (_resistanceValue.text != r) _resistanceValue.text = r;
+
+            // Rate, strokes and average pace left the sky for here (#102), a line each.
+            var numbers = _panel != null && _panel.Footer != null ? _panel.Footer.Replace("  ·  ", "\n") : "";
+            if (_numbers.text != numbers) _numbers.text = numbers;
         }
 
         void Build()
@@ -250,6 +262,8 @@ namespace RowVR.Rowing
                 new Vector3(Mathf.Cos(degrees * Mathf.Deg2Rad) * radiusAt, Mathf.Sin(degrees * Mathf.Deg2Rad) * radiusAt - 0.03f, 0f);
             AddButton("-", Arc(InnerRadius, 155f), ink, () => SetResistance(_motion.Resistance - 1));
             _resistanceValue = Text("res 5", Arc(InnerRadius, 122f) + new Vector3(0f, 0f, -0.004f), 0.0022f, ink);
+            _numbers = Text("", new Vector3(0f, -0.026f, -0.004f), 0.0016f, ink);
+            _numbers.anchor = TextAnchor.LowerCenter;
             AddButton("+", Arc(InnerRadius, 90f), ink, () => SetResistance(_motion.Resistance + 1));
             AddButton("back to scene", Arc(InnerRadius, 40f), ink, () => _passthrough?.Dismiss(),
                       shown: () => _passthrough != null && _passthrough.Fade > 0.05f, width: 0.075f);
